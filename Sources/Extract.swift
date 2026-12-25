@@ -25,20 +25,33 @@ private func matches(_ s: String, _ p: String) -> Bool {
     s.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil
 }
 
+private let otherExts = ["tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst", "lz4", "lzma", "z",
+                         "iso", "cab", "cpio", "lzh", "lha", "ar", "deb", "xar"]
+
+/// Loại bộ giải nén theo đuôi file
+func kind(_ ext: String) -> String? {
+    let e = ext.lowercased()
+    if ["zip", "ipa", "apk", "jar", "cbz"].contains(e) { return "zip" }
+    if ["rar", "cbr"].contains(e) { return "rar" }
+    if ["7z", "cb7"].contains(e) { return "7z" }
+    return otherExts.contains(e) ? "la" : nil
+}
+
 /// File cắt nhỏ không nén (demon.img.001…): chỉ cần ghép lại
 func isPlainSplit(_ u: URL) -> Bool {
-    u.pathExtension == "001" && !["zip", "rar", "7z"].contains(u.deletingPathExtension().pathExtension.lowercased())
+    u.pathExtension == "001" && kind(u.deletingPathExtension().pathExtension) == nil
 }
 
 func isArchive(_ u: URL) -> Bool {
-    if isPlainSplit(u) { return true }
     let n = u.lastPathComponent
     if matches(n, #"\.part\d+\.rar$"#) { return matches(n, #"\.part0*1\.rar$"#) }
-    return matches(n, #"\.(zip|rar|7z)(\.001)?$"#)
+    if u.pathExtension == "001" { return true }
+    return kind(u.pathExtension) != nil
 }
 
 func baseName(_ u: URL) -> String {
-    u.lastPathComponent.replacingOccurrences(of: #"(\.part\d+)?\.(zip|rar|7z)(\.\d{3})?$"#, with: "",
+    let exts = (["zip", "ipa", "apk", "jar", "cbz", "rar", "cbr", "7z", "cb7"] + otherExts).joined(separator: "|")
+    return u.lastPathComponent.replacingOccurrences(of: "(\\.part\\d+)?(\\.tar)?\\.(\(exts))(\\.\\d{3})?$", with: "",
         options: [.regularExpression, .caseInsensitive])
 }
 
@@ -98,7 +111,7 @@ final class Pack: @unchecked Sendable {
         self.file = file
         parts = volumes(file)
         let split = file.pathExtension == "001"
-        type = (split ? file.deletingPathExtension() : file).pathExtension.lowercased()
+        type = kind((split ? file.deletingPathExtension() : file).pathExtension) ?? ""
         source = file
         if isPlainSplit(file) { type = "join"; return }
         // zip/rar chia .001: nối thành file tạm
@@ -155,6 +168,8 @@ final class Pack: @unchecked Sendable {
                 let e = try Archive(fileURL: source, password: pw).entries()
                 if pw == nil && e.contains(where: \.encrypted) { throw ExtractError.password }
                 return e.map { Item(path: $0.fileName, isDir: $0.directory, size: $0.uncompressedSize) }
+            case "la":
+                return try libarc(source, to: nil, control: nil)
             default:
                 let d = try seven(pw, nil)
                 var out: [Item] = []
@@ -303,6 +318,8 @@ final class Pack: @unchecked Sendable {
                     if let writeError { throw writeError }
                     if written != e.uncompressedSize { throw ExtractError.failed }
                 }
+            case "la":
+                try libarc(source, to: dest, control: c)
             default:
                 let watch = SevenWatch(c)
                 let d = try seven(pw, watch)

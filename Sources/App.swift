@@ -20,14 +20,28 @@ struct CutShape: Shape {
 }
 
 extension View {
-    func neon(_ color: Color, glow: Bool = false) -> some View {
-        padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    func box(_ color: Color, glow: Bool) -> some View {
+        padding(12).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .background(CutShape().fill(panel))
             .overlay(CutShape().stroke(color.opacity(glow ? 1 : 0.45), lineWidth: glow ? 2 : 1))
             .shadow(color: glow ? color.opacity(0.7) : .clear, radius: 7)
-            .listRowBackground(Color.clear)
+    }
+    func plainRow() -> some View {
+        listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+    }
+    func neon(_ color: Color, glow: Bool = false) -> some View { box(color, glow: glow).plainRow() }
+}
+
+/// Khung nằm trong nút nên bấm chỗ nào trong ô cũng nhận
+struct NeonButton: ButtonStyle {
+    let color: Color
+    let glow: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.box(color, glow: glow)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
@@ -67,6 +81,9 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
 
     init() {
         roots = [home]
+        // Có file bên trong thì thư mục app chắc chắn hiện trong Tệp
+        try? "Chép file nén vào thư mục này rồi mở app Giải nén.".write(
+            to: home.appendingPathComponent("Huong dan.txt"), atomically: true, encoding: .utf8)
         for d in UserDefaults.standard.array(forKey: "folders") as? [Data] ?? [] {
             var stale = false
             if let u = try? URL(resolvingBookmarkData: d, bookmarkDataIsStale: &stale) { add(u) }
@@ -262,10 +279,10 @@ struct ContentView: View {
                                 Text(row.title).foregroundStyle(.white)
                                 if !row.sub.isEmpty { Text(row.sub).font(.caption).foregroundStyle(cyan.opacity(0.6)) }
                             }
-                        }.contentShape(Rectangle())
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .neon(i == m.focus ? pink : cyan, glow: i == m.focus)
+                    .buttonStyle(NeonButton(color: i == m.focus ? pink : cyan, glow: i == m.focus))
+                    .plainRow()
                     .contextMenu {
                         if m.dir == nil && m.file == nil && m.found == nil && i > 2, m.roots.indices.contains(i - 2) {
                             Button("Bỏ khỏi danh sách", role: .destructive) { m.remove(m.roots[i - 2]) }
