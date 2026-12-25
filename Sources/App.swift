@@ -2,9 +2,34 @@ import SwiftUI
 import GameController
 import UniformTypeIdentifiers
 
-private let bg = Color(red: 0.09, green: 0.06, blue: 0.06)
-private let panel = Color(red: 0.16, green: 0.11, blue: 0.11)
-private let accent = Color(red: 0.78, green: 0.20, blue: 0.24)
+private let bg = Color(red: 0.035, green: 0.02, blue: 0.09)
+private let panel = Color(red: 0.08, green: 0.06, blue: 0.17)
+private let cyan = Color(red: 0.0, green: 0.95, blue: 1.0)
+private let pink = Color(red: 1.0, green: 0.16, blue: 0.66)
+
+/// Ô vát góc trên-trái và dưới-phải
+struct CutShape: Shape {
+    func path(in r: CGRect) -> Path {
+        let c: CGFloat = 12
+        var p = Path()
+        p.addLines([CGPoint(x: c, y: 0), CGPoint(x: r.maxX, y: 0), CGPoint(x: r.maxX, y: r.maxY - c),
+                    CGPoint(x: r.maxX - c, y: r.maxY), CGPoint(x: 0, y: r.maxY), CGPoint(x: 0, y: c)])
+        p.closeSubpath()
+        return p
+    }
+}
+
+extension View {
+    func neon(_ color: Color, glow: Bool = false) -> some View {
+        padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(CutShape().fill(panel))
+            .overlay(CutShape().stroke(color.opacity(glow ? 1 : 0.45), lineWidth: glow ? 2 : 1))
+            .shadow(color: glow ? color.opacity(0.7) : .clear, radius: 7)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+    }
+}
 
 @main struct GiaiNenApp: App {
     var body: some Scene { WindowGroup { ContentView().preferredColorScheme(.dark) } }
@@ -31,6 +56,9 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
     }
     @Published var subfolder = UserDefaults.standard.object(forKey: "thu_muc_rieng") as? Bool ?? true {
         didSet { UserDefaults.standard.set(subfolder, forKey: "thu_muc_rieng") }
+    }
+    @Published var freeing = UserDefaults.standard.bool(forKey: "ghep_xoa") {
+        didSet { UserDefaults.standard.set(freeing, forKey: "ghep_xoa") }
     }
     private var pack: Pack?
     private var control: Control?
@@ -137,11 +165,12 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
         UIApplication.shared.isIdleTimerDisabled = true
         let allowed = inside(p.file)
         let parent = allowed ? p.file.deletingLastPathComponent() : home
-        let pw = password.isEmpty ? nil : password, sub = subfolder || !allowed, remove = deleteAfter && allowed
+        let pw = password.isEmpty ? nil : password, sub = subfolder || !allowed, plain = isPlainSplit(p.file), free = plain && freeing && allowed
+        let remove = !plain && deleteAfter && allowed
         Task {
             do {
                 let (dest, count) = try await Task.detached {
-                    try p.extract(into: parent, subfolder: sub, password: pw, control: c)
+                    try p.extract(into: parent, subfolder: sub, password: pw, control: c, freeing: free)
                 }.value
                 message = "Đã giải nén \(count) file vào \(dest.lastPathComponent)."
                 if remove {
@@ -151,7 +180,7 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
                 progress = nil; close(); found = nil; go(dest)
             } catch {
                 progress = nil
-                message = error.localizedDescription + ". File nén vẫn giữ nguyên."
+                message = error.localizedDescription + (free ? ". Tiến độ đã lưu, bấm file .001 để ghép tiếp." : ". File nén vẫn giữ nguyên.")
                 if case ExtractError.password = error { needPassword = true; items = nil }
             }
             UIApplication.shared.isIdleTimerDisabled = false
@@ -167,7 +196,8 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
             let name = file.deletingLastPathComponent().lastPathComponent
             let delete = Row(title: "Xóa file nén sau khi xong: \(deleteAfter ? "BẬT" : "TẮT")", icon: "trash", action: { self.deleteAfter.toggle() })
             if isPlainSplit(file) {
-                return [delete, Row(title: "Ghép file", icon: "arrow.down.doc", action: { self.start() }), back]
+                let merge = Row(title: "Ghép tới đâu xóa tới đó: \(freeing ? "BẬT" : "TẮT")", sub: "Tiết kiệm chỗ, các phần bị xóa dần", icon: "trash", action: { self.freeing.toggle() })
+                return [merge, Row(title: "Ghép file", icon: "arrow.down.doc", action: { self.start() }), back]
             }
             return [
                 Row(title: "Giải nén vào thư mục riêng: \(subfolder ? "BẬT" : "TẮT")",
@@ -198,34 +228,44 @@ struct ContentView: View {
     @StateObject private var m = Model()
 
     var body: some View {
-        NavigationStack {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("// GIẢI NÉN").font(.system(.title2, design: .monospaced).weight(.black))
+                    .foregroundStyle(cyan).shadow(color: pink, radius: 0, x: 2, y: 2)
+                Text(m.file?.lastPathComponent ?? m.dir?.lastPathComponent ?? "CHỌN BỘ NHỚ")
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(pink).lineLimit(1)
+                Rectangle().fill(LinearGradient(colors: [cyan, pink, .clear], startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 2)
+            }.padding(.horizontal, 14).padding(.top, 8)
             List {
-                if !m.message.isEmpty { Text(m.message).listRowBackground(panel) }
+                if !m.message.isEmpty { Text(m.message).neon(pink) }
                 if let p = m.progress {
-                    VStack(alignment: .leading) {
-                        Text("Đang giải nén… \(Int(p * 100))%").bold()
-                        ProgressView(value: p)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ĐANG XỬ LÝ \(Int(p * 100))%").bold().foregroundStyle(cyan)
+                        ProgressView(value: p).tint(pink).shadow(color: pink, radius: 6)
                         Text(m.current).font(.caption).lineLimit(1)
-                    }.listRowBackground(panel)
+                    }.neon(cyan, glow: true)
                 } else if m.file != nil {
                     if m.needPassword {
-                        SecureField("Mật khẩu", text: $m.password).onSubmit { m.load() }.listRowBackground(panel)
+                        SecureField("Mật khẩu", text: $m.password).onSubmit { m.load() }.neon(pink, glow: true)
                     } else if let list = m.items {
                         let files = list.filter { !$0.isDir }
-                        Text("\(files.count) file  •  \(fmt(files.reduce(0) { $0 + $1.size })) sau khi giải nén")
-                            .font(.caption).listRowBackground(panel)
-                    } else { ProgressView("Đang đọc file nén…") }
+                        Text("\(files.count) file  •  \(fmt(files.reduce(0) { $0 + $1.size }))")
+                            .foregroundStyle(cyan).neon(cyan)
+                    } else { ProgressView("Đang đọc file…").neon(cyan) }
                 }
                 ForEach(Array(m.rows.enumerated()), id: \.offset) { i, row in
                     Button(action: row.action) {
-                        Label {
-                            VStack(alignment: .leading) {
+                        HStack(spacing: 12) {
+                            Image(systemName: row.icon).foregroundStyle(i == m.focus ? pink : cyan).frame(width: 26)
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(row.title).foregroundStyle(.white)
-                                if !row.sub.isEmpty { Text(row.sub).font(.caption).foregroundStyle(.secondary) }
+                                if !row.sub.isEmpty { Text(row.sub).font(.caption).foregroundStyle(cyan.opacity(0.6)) }
                             }
-                        } icon: { Image(systemName: row.icon) }
+                        }.contentShape(Rectangle())
                     }
-                    .listRowBackground(i == m.focus ? accent.opacity(0.3) : panel)
+                    .buttonStyle(.plain)
+                    .neon(i == m.focus ? pink : cyan, glow: i == m.focus)
                     .contextMenu {
                         if m.dir == nil && m.file == nil && m.found == nil && i > 2, m.roots.indices.contains(i - 2) {
                             Button("Bỏ khỏi danh sách", role: .destructive) { m.remove(m.roots[i - 2]) }
@@ -233,24 +273,24 @@ struct ContentView: View {
                     }
                 }
                 if m.progress == nil, !m.needPassword, let list = m.items {
-                    Section("Nội dung") {
+                    Section("> NỘI DUNG") {
                         ForEach(Array(list.prefix(500).enumerated()), id: \.offset) { _, e in
                             HStack {
                                 Text(e.path).lineLimit(1)
                                 Spacer()
-                                if !e.isDir { Text(fmt(e.size)).foregroundStyle(.secondary) }
+                                if !e.isDir { Text(fmt(e.size)).foregroundStyle(cyan) }
                             }.font(.caption).listRowBackground(panel)
                         }
                         if list.count > 500 { Text("… và \(list.count - 500) mục nữa").font(.caption) }
                     }
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(bg)
-            .navigationTitle(m.file?.lastPathComponent ?? m.dir?.lastPathComponent ?? "Giải nén")
-            .navigationBarTitleDisplayMode(.inline)
         }
-        .tint(accent)
+        .fontDesign(.monospaced)
+        .background(bg.ignoresSafeArea())
+        .tint(cyan)
         .fileImporter(isPresented: $m.picking, allowedContentTypes: [.folder]) { r in
             if case .success(let u) = r { m.add(u) }
         }

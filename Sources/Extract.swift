@@ -139,7 +139,8 @@ final class Pack: @unchecked Sendable {
             switch type {
             case "join":
                 // thiếu phần ở giữa thì báo lỗi, tránh ghép ra file hỏng
-                for (i, u) in parts.enumerated() where u.pathExtension != String(format: "%03d", i + 1) {
+                let resuming = FileManager.default.fileExists(atPath: file.deletingPathExtension().path + ".dangghep")
+                for (i, u) in parts.enumerated() where !resuming && u.pathExtension != String(format: "%03d", i + 1) {
                     throw ExtractError.failed
                 }
                 let size = parts.reduce(UInt64(0)) { $0 + UInt64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
@@ -169,8 +170,69 @@ final class Pack: @unchecked Sendable {
         catch let e as Exception where e.description.lowercased().contains("password") { throw ExtractError.password }
     }
 
-    func extract(into parent: URL, subfolder: Bool, password pw: String?, control c: Control) throws -> (URL, Int) {
+    /// Ghép xong phần nào thì xóa phần đó, chỉ cần trống thêm cỡ 1 phần.
+    /// Lưu [số byte đã ghép, phần kế tiếp] để lỡ bị ngắt thì ghép tiếp được.
+    private func mergeFreeing(into dir: URL, control c: Control) throws -> URL {
         let fm = FileManager.default
+        let out = dir.appendingPathComponent(file.deletingPathExtension().lastPathComponent)
+        let tmp = URL(fileURLWithPath: out.path + ".dangghep")
+        if fm.fileExists(atPath: out.path) { throw ExtractError.exists(out.lastPathComponent) }
+        let key = "ghep:" + out.lastPathComponent
+        var saved = UserDefaults.standard.array(forKey: key) as? [Int] ?? [0, 1]
+        if !fm.fileExists(atPath: tmp.path) {
+            // bắt đầu mới: phải đủ phần liên tiếp
+            for (i, u) in parts.enumerated() where Int(u.pathExtension) != i + 1 { throw ExtractError.failed }
+            guard fm.createFile(atPath: tmp.path, contents: nil) else { throw ExtractError.failed }
+            saved = [0, 1]
+            UserDefaults.standard.set(saved, forKey: key)
+        }
+        func size(_ u: URL) -> Int { (try? fm.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0 }
+        // Giữ lại .001 rỗng làm "nút bấm" để ghép tiếp
+        func release(_ u: URL) throws {
+            if u.pathExtension == "001" { try Data().write(to: u) } else { try fm.removeItem(at: u) }
+        }
+        let w = try FileHandle(forWritingTo: tmp)
+        defer { try? w.close() }
+        guard size(tmp) >= saved[0] else { throw ExtractError.failed }
+        try w.truncate(atOffset: UInt64(saved[0]))
+        try w.seekToEnd()
+        for u in parts where (Int(u.pathExtension) ?? 0) < saved[1] && size(u) > 0 { try release(u) }
+        let todo = parts.filter { (Int($0.pathExtension) ?? 0) >= saved[1] }
+        if let first = todo.first, Int(first.pathExtension) != saved[1] { throw ExtractError.failed }
+        let total = todo.reduce(0) { $0 + size($1) }
+        let need = todo.map(size).max() ?? 0
+        let v = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        if let free = v?.volumeAvailableCapacityForImportantUsage, free > 0, free < Int64(need) {
+            throw ExtractError.space(fmt(UInt64(need)), fmt(UInt64(free)))
+        }
+        var done = 0
+        for part in todo {
+            guard Int(part.pathExtension) == saved[1] else { throw ExtractError.failed }
+            let r = try FileHandle(forReadingFrom: part)
+            defer { try? r.close() }
+            while try autoreleasepool(invoking: { () -> Bool in
+                if c.cancelled { throw ExtractError.cancelled }
+                guard let d = try r.read(upToCount: 4 << 20), !d.isEmpty else { return false }
+                try w.write(contentsOf: d)
+                done += d.count
+                c.report(Double(done) / Double(max(total, 1)), part.lastPathComponent)
+                return true
+            }) {}
+            try w.synchronize()
+            saved = [Int(try w.offset()), saved[1] + 1]
+            UserDefaults.standard.set(saved, forKey: key)
+            try release(part)
+        }
+        try fm.moveItem(at: tmp, to: out)
+        if fm.fileExists(atPath: file.path) { try? fm.removeItem(at: file) }
+        UserDefaults.standard.removeObject(forKey: key)
+        return out.deletingLastPathComponent()
+    }
+
+    func extract(into parent: URL, subfolder: Bool, password pw: String?, control c: Control, freeing: Bool = false) throws -> (URL, Int) {
+        let fm = FileManager.default
+        // đang ghép dở thì bắt buộc ghép tiếp, ghép thường sẽ ra file hỏng
+        if type == "join" && (freeing || fm.fileExists(atPath: parent.appendingPathComponent(file.deletingPathExtension().lastPathComponent).path + ".dangghep")) { return (try mergeFreeing(into: parent, control: c), 1) }
         let items = try list(pw)
         let paths = items.map { $0.path.replacingOccurrences(of: "\\", with: "/") }
         if paths.contains(where: { $0.split(separator: "/").contains("..") }) { throw ExtractError.unsafePath }
