@@ -6,13 +6,14 @@ import PLzmaSDK
 struct Item { let path: String; let isDir: Bool; let size: UInt64 }
 
 enum ExtractError: LocalizedError {
-    case password, unsafePath, failed, cancelled, space(String, String)
+    case password, unsafePath, failed, cancelled, space(String, String), exists(String)
     var errorDescription: String? {
         switch self {
         case .password: return "Sai hoặc thiếu mật khẩu"
         case .unsafePath: return "File nén chứa đường dẫn không an toàn"
         case .failed: return "Không giải nén được (file lỗi hoặc thiếu phần?)"
         case .cancelled: return "Đã hủy"
+        case .exists(let name): return "Đã có sẵn \(name), hãy đổi tên hoặc xóa trước"
         case .space(let need, let free): return "Không đủ chỗ trống: cần \(need), còn \(free)"
         }
     }
@@ -24,7 +25,13 @@ private func matches(_ s: String, _ p: String) -> Bool {
     s.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil
 }
 
+/// File cắt nhỏ không nén (demon.img.001…): chỉ cần ghép lại
+func isPlainSplit(_ u: URL) -> Bool {
+    u.pathExtension == "001" && !["zip", "rar", "7z"].contains(u.deletingPathExtension().pathExtension.lowercased())
+}
+
 func isArchive(_ u: URL) -> Bool {
+    if isPlainSplit(u) { return true }
     let n = u.lastPathComponent
     if matches(n, #"\.part\d+\.rar$"#) { return matches(n, #"\.part0*1\.rar$"#) }
     return matches(n, #"\.(zip|rar|7z)(\.001)?$"#)
@@ -83,7 +90,7 @@ private final class SevenWatch: DecoderDelegate {
 final class Pack: @unchecked Sendable {
     let file: URL
     let parts: [URL]
-    private let type: String
+    private var type: String
     private var source: URL
     private var temp: URL?
 
@@ -93,6 +100,7 @@ final class Pack: @unchecked Sendable {
         let split = file.pathExtension == "001"
         type = (split ? file.deletingPathExtension() : file).pathExtension.lowercased()
         source = file
+        if isPlainSplit(file) { type = "join"; return }
         // zip/rar chia .001: nối thành file tạm
         if split && type != "7z" {
             let fm = FileManager.default
@@ -129,6 +137,13 @@ final class Pack: @unchecked Sendable {
     func list(_ pw: String?) throws -> [Item] {
         do {
             switch type {
+            case "join":
+                // thiếu phần ở giữa thì báo lỗi, tránh ghép ra file hỏng
+                for (i, u) in parts.enumerated() where u.pathExtension != String(format: "%03d", i + 1) {
+                    throw ExtractError.failed
+                }
+                let size = parts.reduce(UInt64(0)) { $0 + UInt64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+                return [Item(path: file.deletingPathExtension().lastPathComponent, isDir: false, size: size)]
             case "zip":
                 if SSZipArchive.isFilePasswordProtected(atPath: source.path),
                    pw == nil || !SSZipArchive.isPasswordValidForArchive(atPath: source.path, password: pw!, error: nil) {
@@ -162,8 +177,8 @@ final class Pack: @unchecked Sendable {
         let base = baseName(file)
         let roots = Set(paths.compactMap { $0.split(separator: "/").first?.lowercased() })
         // File nén đã có sẵn thư mục cùng tên: tránh abc/abc/
-        let strip = subfolder && roots == [base.lowercased()] && paths.contains { $0.contains("/") }
-        let dest = subfolder && !strip ? parent.appendingPathComponent(base) : parent
+        let strip = type != "join" && subfolder && roots == [base.lowercased()] && paths.contains { $0.contains("/") }
+        let dest = type != "join" && subfolder && !strip ? parent.appendingPathComponent(base) : parent
         // Không cho ghi đè lên chính file nén
         if dest.path == file.deletingLastPathComponent().path &&
             !roots.isDisjoint(with: parts.map { $0.lastPathComponent.lowercased() }) { throw ExtractError.unsafePath }
@@ -176,6 +191,28 @@ final class Pack: @unchecked Sendable {
         }
         do {
             switch type {
+            case "join":
+                let out = dest.appendingPathComponent(items[0].path)
+                // không ghi đè file đã có
+                if fm.fileExists(atPath: out.path) { throw ExtractError.exists(out.lastPathComponent) }
+                guard fm.createFile(atPath: out.path, contents: nil) else { throw ExtractError.failed }
+                var ok = false
+                defer { if !ok { try? fm.removeItem(at: out) } }
+                let w = try FileHandle(forWritingTo: out)
+                defer { try? w.close() }
+                var done: UInt64 = 0
+                for part in parts {
+                    let r = try FileHandle(forReadingFrom: part)
+                    defer { try? r.close() }
+                    while try autoreleasepool(invoking: { () -> Bool in
+                        guard !c.cancelled, let d = try r.read(upToCount: 4 << 20), !d.isEmpty else { return false }
+                        try w.write(contentsOf: d)
+                        done += UInt64(d.count)
+                        c.report(Double(done) / Double(max(total, 1)), part.lastPathComponent)
+                        return true
+                    }) {}
+                }
+                ok = !c.cancelled
             case "zip":
                 let watch = ZipWatch(c)
                 let ok = SSZipArchive.unzipFile(atPath: source.path, toDestination: dest.path,

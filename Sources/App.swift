@@ -165,10 +165,14 @@ struct Row { let title: String; var sub = ""; var icon = ""; let action: () -> V
             if needPassword { return [Row(title: "Mở", icon: "lock.open", action: { self.load() }), back] }
             if items == nil { return [back] }
             let name = file.deletingLastPathComponent().lastPathComponent
+            let delete = Row(title: "Xóa file nén sau khi xong: \(deleteAfter ? "BẬT" : "TẮT")", icon: "trash", action: { self.deleteAfter.toggle() })
+            if isPlainSplit(file) {
+                return [delete, Row(title: "Ghép file", icon: "arrow.down.doc", action: { self.start() }), back]
+            }
             return [
                 Row(title: "Giải nén vào thư mục riêng: \(subfolder ? "BẬT" : "TẮT")",
                     sub: subfolder ? "→ \(name)/\(baseName(file))/" : "→ thẳng vào \(name)/", icon: "folder", action: { self.subfolder.toggle() }),
-                Row(title: "Xóa file nén sau khi xong: \(deleteAfter ? "BẬT" : "TẮT")", icon: "trash", action: { self.deleteAfter.toggle() }),
+                delete,
                 Row(title: "Giải nén", icon: "arrow.down.doc", action: { self.start() }), back]
         }
         func archive(_ u: URL, _ where_: String = "") -> Row {
