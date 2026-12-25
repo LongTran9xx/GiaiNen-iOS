@@ -3,6 +3,7 @@ packages:
   Unrar: {url: https://github.com/mtgto/Unrar.swift, exactVersion: 0.6.0}
   Zip: {url: https://github.com/ZipArchive/ZipArchive, exactVersion: 2.6.0}
   PLzma: {url: https://github.com/OlehKulykov/PLzmaSDK, exactVersion: 1.6.2}
+  ZIPF: {url: https://github.com/weichsel/ZIPFoundation, exactVersion: 0.9.19}
 targets:
   GiaiNen:
     type: application
@@ -13,6 +14,7 @@ targets:
       - {package: Unrar, product: Unrar}
       - {package: Zip, product: ZipArchive}
       - {package: PLzma, product: PLzmaSDK}
+      - {package: ZIPF, product: ZIPFoundation}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.weirdstore.giainen
