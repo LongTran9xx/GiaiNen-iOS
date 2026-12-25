@@ -3,6 +3,8 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen
@@ -10,3 +12,8 @@ jobs:
       - run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/GiaiNen.app Payload/ && zip -qr GiaiNen.ipa Payload
       - uses: actions/upload-artifact@v4
         with: {name: GiaiNen-ipa, path: GiaiNen.ipa}
+      - name: Tạo Release (chỉ khi bấm Run workflow)
+        if: github.event_name == 'workflow_dispatch'
+        run: gh release create "v1.0.${{ github.run_number }}" GiaiNen.ipa --title "Giải nén iOS v1.0.${{ github.run_number }}" --notes "Cài bằng SideStore, AltStore, TrollStore hoặc LiveContainer. Yêu cầu iOS 16.1 trở lên." --target "${{ github.sha }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
