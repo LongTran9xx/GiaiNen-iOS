@@ -1,7 +1,5 @@
 # Giải nén iOS
 
-1. Tạo repo GitHub, đưa TOÀN BỘ file trong thư mục này lên (gồm cả .github).
-2. Tab Actions > Build IPA > Run workflow.
-3. Tải artifact GiaiNen-ipa, cài bằng SideStore / AltStore / TrollStore.
-
-Thư viện: Unrar.swift (UnRAR), ZipArchive, PLzmaSDK.
+giải nén tất cả các file nén trên iphone ipad, giải nén được các file nối 
+giải nén tới đâu xóa tới đó không cần phải trừa dung lượng trống gấp đôi mới giải nén đc
+giải nén mà hết bộ nhớ bị dừng chỉ cần tạo thêm bộ nhớ nhấn lại file nối 001 đầu tiên giải nén tiếp tục được
