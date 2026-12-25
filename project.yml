@@ -15,10 +15,12 @@ targets:
       - {package: Zip, product: ZipArchive}
       - {package: PLzma, product: PLzmaSDK}
       - {package: ZIPF, product: ZIPFoundation}
+      - sdk: libarchive.tbd
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.longtran.giainen
+        PRODUCT_BUNDLE_IDENTIFIER: com.weirdstore.giainen
         SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/LA.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Info.plist
@@ -30,4 +32,4 @@ targets:
         CFBundleDocumentTypes:
           - CFBundleTypeName: Archive
             LSHandlerRank: Alternate
-            LSItemContentTypes: [public.zip-archive, com.rarlab.rar-archive, org.7-zip.7-zip-archive]
+            LSItemContentTypes: [public.zip-archive, com.rarlab.rar-archive, org.7-zip.7-zip-archive, public.archive, public.data]
